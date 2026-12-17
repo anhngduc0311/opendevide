@@ -44,6 +44,10 @@
     "directories": {
       "output": "release"
     },
+    "asarUnpack": [
+      "node_modules/@lydell/node-pty/**/*",
+      "node_modules/@lydell/node-pty-win32-x64/**/*"
+    ],
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
