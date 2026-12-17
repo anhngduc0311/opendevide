@@ -297,7 +297,8 @@ export interface IdeBridge {
     }) => Promise<{ success: boolean; code?: string; error?: string }>;
     testConnection: (
       baseURL?: string,
-      apiKey?: string
+      apiKey?: string,
+      providerId?: string
     ) => Promise<{
       ok: boolean;
       status: number;

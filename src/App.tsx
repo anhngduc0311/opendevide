@@ -759,6 +759,7 @@ export const App: React.FC = () => {
             activeTabId={activeTabId}
             splitTabId={splitTabId}
             settings={settings}
+            aiProviderId={settings.aiProviderId}
             aiModel={settings.aiDefaultModel}
             aiVariant={settings.aiDefaultVariant}
             recentWorkspaces={settings.recentWorkspaces}
@@ -836,6 +837,17 @@ export const App: React.FC = () => {
                 autoApproveCommands={settings.aiAutoApproveCommands}
                 pendingAttachment={pendingAiAttachment}
                 onConsumePendingAttachment={() => setPendingAiAttachment(null)}
+                onChangeProvider={(pid) => {
+                  const provModels = Object.keys(openCodeConfig.provider?.[pid]?.models ?? {});
+                  const firstModel = provModels[0] ?? settings.aiDefaultModel;
+                  const variants = Object.keys(openCodeConfig.provider?.[pid]?.models?.[firstModel]?.variants ?? {});
+                  const firstVariant = variants.includes('high') ? 'high' : variants[0] ?? 'medium';
+                  void updateSettings({
+                    aiProviderId: pid,
+                    aiDefaultModel: firstModel,
+                    aiDefaultVariant: firstVariant,
+                  });
+                }}
                 onChangeModel={(model) => void updateSettings({ aiDefaultModel: model })}
                 onChangeVariant={(variant) => void updateSettings({ aiDefaultVariant: variant })}
                 onToggleAutoApprove={(val) => void updateSettings({ aiAutoApproveCommands: val })}

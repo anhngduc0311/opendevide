@@ -38,8 +38,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onNotify,
 }) => {
   const [section, setSection] = useState<'editor' | 'ai' | 'json'>(initialTab);
+  const [selectedProviderKey, setSelectedProviderKey] = useState('deepseek');
   const [baseURL, setBaseURL] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [providerApiMode, setProviderApiMode] = useState<'auto' | 'responses' | 'chat_completions'>('auto');
   const [showKey, setShowKey] = useState(false);
   const [rawJson, setRawJson] = useState('');
   const [jsonError, setJsonError] = useState<string | null>(null);
@@ -50,6 +52,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     models?: Array<{ id: string; name: string }>;
   } | null>(null);
 
+  const providerKeys = Object.keys(openCodeConfig.provider ?? {});
+
+  const loadProviderFields = (provKey: string) => {
+    const prov = openCodeConfig.provider?.[provKey];
+    setSelectedProviderKey(provKey);
+    setBaseURL(prov?.options?.baseURL ?? '');
+    setApiKey(prov?.options?.apiKey ?? '');
+    const m = prov?.options?.apiMode;
+    setProviderApiMode(m === 'responses' || m === 'chat_completions' ? m : 'auto');
+    setTestResult(null);
+  };
+
   useEffect(() => {
     if (!open) return;
     setSection(initialTab);
@@ -57,20 +71,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const provKey = settings.aiProviderId && providers[settings.aiProviderId]
       ? settings.aiProviderId
       : Object.keys(providers)[0] || 'openai';
-    const prov = providers[provKey];
-    setBaseURL(prov?.options?.baseURL ?? '');
-    setApiKey(prov?.options?.apiKey ?? '');
+    loadProviderFields(provKey);
     setRawJson(JSON.stringify(openCodeConfig, null, 2));
     setJsonError(null);
-    setTestResult(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialTab, openCodeConfig, settings.aiProviderId]);
 
   if (!open) return null;
 
-  const providerKey =
-    settings.aiProviderId && openCodeConfig.provider?.[settings.aiProviderId]
-      ? settings.aiProviderId
-      : Object.keys(openCodeConfig.provider ?? {})[0] || 'openai';
+  const providerKey = selectedProviderKey || providerKeys[0] || 'openai';
 
   const handleSaveProviderForm = async () => {
     const nextConfig: OpenCodeConfig = JSON.parse(JSON.stringify(openCodeConfig || {}));
@@ -80,11 +89,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ...(nextConfig.provider[providerKey].options ?? {}),
       baseURL: baseURL.trim(),
       apiKey: apiKey.trim(),
+      apiMode: providerApiMode,
     };
     const res = await onSaveOpenCode(nextConfig);
     if (res.success) {
+      await onUpdateSettings({ aiProviderId: providerKey });
       setRawJson(JSON.stringify(nextConfig, null, 2));
-      onNotify('Saved AI provider settings to opencode.json', 'success');
+      onNotify(`Saved "${providerKey}" provider settings to opencode.json`, 'success');
     } else {
       onNotify(res.error || 'Failed to save opencode.json', 'error');
     }
@@ -109,7 +120,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await window.ide.ai.testConnection(baseURL, apiKey);
+      const res = await window.ide.ai.testConnection(baseURL, apiKey, providerKey);
       if (res.ok) {
         setTestResult({
           ok: true,
@@ -325,19 +336,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="setting-row">
                   <div className="setting-label">
-                    <strong>API Protocol</strong>
-                    <span>sub.omniai.cc &amp; Codex endpoints require Responses API (/v1/responses)</span>
+                    <strong>Active Provider</strong>
+                    <span>Select which provider in opencode.json to edit &amp; use</span>
                   </div>
                   <div className="setting-control">
                     <select
-                      value={settings.aiApiMode}
+                      value={providerKey}
+                      onChange={(e) => {
+                        const nextKey = e.target.value;
+                        loadProviderFields(nextKey);
+                        void onUpdateSettings({ aiProviderId: nextKey });
+                      }}
+                    >
+                      {(providerKeys.length > 0 ? providerKeys : ['deepseek', 'openai']).map((k) => (
+                        <option key={k} value={k}>
+                          {k}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="setting-row">
+                  <div className="setting-label">
+                    <strong>Provider API Protocol</strong>
+                    <span>DeepSeek uses Chat Completions; OmniAI/Codex uses Responses API</span>
+                  </div>
+                  <div className="setting-control">
+                    <select
+                      value={providerApiMode}
                       onChange={(e) =>
-                        void onUpdateSettings({ aiApiMode: e.target.value as IdeSettings['aiApiMode'] })
+                        setProviderApiMode(e.target.value as 'auto' | 'responses' | 'chat_completions')
                       }
                     >
-                      <option value="responses">Responses API (/v1/responses)</option>
-                      <option value="chat_completions">Chat Completions (/v1/chat/completions)</option>
                       <option value="auto">Auto-detect</option>
+                      <option value="chat_completions">Chat Completions (/v1/chat/completions)</option>
+                      <option value="responses">Responses API (/v1/responses)</option>
                     </select>
                   </div>
                 </div>

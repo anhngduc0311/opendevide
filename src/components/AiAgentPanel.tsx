@@ -47,6 +47,7 @@ interface AiAgentPanelProps {
   autoApproveCommands: boolean;
   pendingAttachment: AttachedContextFile | null;
   onConsumePendingAttachment: () => void;
+  onChangeProvider: (providerId: string) => void;
   onChangeModel: (model: string) => void;
   onChangeVariant: (variant: string) => void;
   onToggleAutoApprove: (val: boolean) => void;
@@ -95,6 +96,7 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
   autoApproveCommands,
   pendingAttachment,
   onConsumePendingAttachment,
+  onChangeProvider,
   onChangeModel,
   onChangeVariant,
   onToggleAutoApprove,
@@ -125,10 +127,17 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
   const activeRunSessionRef = useRef<{ runId: string; sessionId: string; msgId: string } | null>(null);
   const loadedRef = useRef(false);
 
+  const providerIds = useMemo(() => {
+    const keys = Object.keys(openCodeConfig.provider ?? {});
+    return keys.length > 0 ? keys : [providerId || 'openai'];
+  }, [openCodeConfig, providerId]);
+
+  const activeProviderKey = providerIds.includes(providerId) ? providerId : providerIds[0];
+
   // Extract models & variants from opencode.json
   const modelOptions = useMemo(() => {
     const providers = openCodeConfig.provider ?? {};
-    const prov = providers[providerId] ?? Object.values(providers)[0];
+    const prov = providers[activeProviderKey] ?? Object.values(providers)[0];
     const models = prov?.models ?? {};
     const entries = Object.entries(models).map(([id, cfg]) => ({
       id,
@@ -137,10 +146,10 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
       context: cfg.limit?.context,
     }));
     if (entries.length === 0) {
-      return [{ id: selectedModel || 'gpt-6', name: selectedModel || 'gpt-6', variants: ['low', 'medium', 'high'] }];
+      return [{ id: selectedModel || 'deepseek-flash', name: selectedModel || 'deepseek-flash', variants: ['low', 'high', 'max'] }];
     }
     return entries;
-  }, [openCodeConfig, providerId, selectedModel]);
+  }, [openCodeConfig, activeProviderKey, selectedModel]);
 
   const currentModelMeta = useMemo(
     () => modelOptions.find((m) => m.id === selectedModel) ?? modelOptions[0],
@@ -418,7 +427,7 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
       runId,
       mode,
       model: selectedModel,
-      providerId,
+      providerId: activeProviderKey,
       variant: selectedVariant,
       workspacePath,
       messages: historyForApi,
@@ -591,6 +600,21 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
         </div>
 
         <div className="ai-selectors">
+          {providerIds.length > 1 && (
+            <select
+              style={{ width: 96, flexShrink: 0 }}
+              value={activeProviderKey}
+              onChange={(e) => onChangeProvider(e.target.value)}
+              title="Switch AI Provider"
+            >
+              {providerIds.map((pid) => (
+                <option key={pid} value={pid}>
+                  {pid.charAt(0).toUpperCase() + pid.slice(1)}
+                </option>
+              ))}
+            </select>
+          )}
+
           <select
             style={{ flex: 2 }}
             value={selectedModel}

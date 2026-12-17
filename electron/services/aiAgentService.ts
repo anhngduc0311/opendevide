@@ -164,10 +164,11 @@ function resolveWorkspacePath(workspacePath: string, inputPath: string): { fullP
 }
 
 function getProviderCredentials(providerId?: string): {
+  providerId: string;
   baseURL: string;
   apiKey: string;
   storeOption: boolean;
-  modelVariants: string[];
+  providerApiMode?: 'responses' | 'chat_completions' | 'auto';
 } {
   const { config } = loadOpenCodeConfig();
   const providers = config.provider ?? {};
@@ -176,7 +177,31 @@ function getProviderCredentials(providerId?: string): {
   const baseURL = (provider?.options?.baseURL ?? '').trim().replace(/\/+$/, '');
   const apiKey = (provider?.options?.apiKey ?? '').trim();
   const storeOption = config.agent?.build?.options?.store === true ? true : false;
-  return { baseURL, apiKey, storeOption, modelVariants: [] };
+  const rawMode = provider?.options?.apiMode;
+  const providerApiMode =
+    rawMode === 'responses' || rawMode === 'chat_completions' || rawMode === 'auto' ? rawMode : undefined;
+  return { providerId: selectedId, baseURL, apiKey, storeOption, providerApiMode };
+}
+
+function resolveUseResponsesApi(
+  settingsMode: 'responses' | 'chat_completions' | 'auto',
+  providerMode: 'responses' | 'chat_completions' | 'auto' | undefined,
+  baseURL: string,
+  providerId: string
+): boolean {
+  const effective = providerMode && providerMode !== 'auto' ? providerMode : settingsMode;
+  if (effective === 'responses') return true;
+  if (effective === 'chat_completions') return false;
+  // Auto heuristic: DeepSeek & standard OpenAI-compatible gateways use Chat Completions; OmniAI/Codex uses Responses
+  const lowerUrl = baseURL.toLowerCase();
+  const lowerId = providerId.toLowerCase();
+  if (lowerId.includes('deepseek') || lowerUrl.includes('deepseek.com')) {
+    return false;
+  }
+  if (lowerUrl.includes('omniai.cc') || lowerUrl.includes('codex')) {
+    return true;
+  }
+  return false;
 }
 
 function buildSystemInstructions(mode: AgentMode, workspacePath: string | null, attachedFiles?: AttachedContextFile[]): string {
@@ -535,6 +560,7 @@ async function parseSseStream(
 
 interface TurnStreamResult {
   text: string;
+  reasoning: string;
   toolCalls: PendingToolCall[];
   inputTokens?: number;
   outputTokens?: number;
@@ -599,6 +625,7 @@ async function streamResponsesApiTurn(params: {
   }
 
   let text = '';
+  let reasoning = '';
   const toolCallsMap = new Map<string, PendingToolCall>();
   const toolCallOrder: string[] = [];
   let inputTokens: number | undefined;
@@ -625,6 +652,7 @@ async function streamResponsesApiTurn(params: {
         type === 'response.reasoning.delta') &&
       typeof payload.delta === 'string'
     ) {
+      reasoning += payload.delta;
       params.onReasoningDelta(payload.delta);
     } else if (type === 'response.output_item.added') {
       const item = payload.item as Record<string, unknown> | undefined;
@@ -681,7 +709,7 @@ async function streamResponsesApiTurn(params: {
   });
 
   const toolCalls = toolCallOrder.map((k) => toolCallsMap.get(k)!).filter(Boolean);
-  return { text, toolCalls, inputTokens, outputTokens, responseItems };
+  return { text, reasoning, toolCalls, inputTokens, outputTokens, responseItems };
 }
 
 async function streamChatCompletionsTurn(params: {
@@ -742,6 +770,7 @@ async function streamChatCompletionsTurn(params: {
   }
 
   let text = '';
+  let reasoning = '';
   const tcByIndex = new Map<number, PendingToolCall>();
   let inputTokens: number | undefined;
   let outputTokens: number | undefined;
@@ -770,6 +799,7 @@ async function streamChatCompletionsTurn(params: {
       params.onTextDelta(delta.content);
     }
     if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {
+      reasoning += delta.reasoning_content;
       params.onReasoningDelta(delta.reasoning_content);
     }
 
@@ -795,7 +825,7 @@ async function streamChatCompletionsTurn(params: {
     .sort((a, b) => a[0] - b[0])
     .map(([, tc]) => tc);
 
-  return { text, toolCalls, inputTokens, outputTokens };
+  return { text, reasoning, toolCalls, inputTokens, outputTokens };
 }
 
 export async function runAgentChat(sender: WebContents, req: AgentRunRequest): Promise<void> {
@@ -810,7 +840,13 @@ export async function runAgentChat(sender: WebContents, req: AgentRunRequest): P
 
   try {
     const settings = loadSettings();
-    const { baseURL, apiKey, storeOption } = getProviderCredentials(req.providerId ?? settings.aiProviderId);
+    const {
+      providerId: resolvedProviderId,
+      baseURL,
+      apiKey,
+      storeOption,
+      providerApiMode,
+    } = getProviderCredentials(req.providerId ?? settings.aiProviderId);
     if (!baseURL || !apiKey) {
       emit({
         type: 'error',
@@ -821,8 +857,8 @@ export async function runAgentChat(sender: WebContents, req: AgentRunRequest): P
 
     const tools = req.mode === 'build' ? BUILD_TOOLS : req.mode === 'plan' ? PLAN_TOOLS : [];
     const instructions = buildSystemInstructions(req.mode, req.workspacePath, req.attachedFiles);
-    const apiMode = settings.aiApiMode || 'responses';
-    let useResponsesApi = apiMode !== 'chat_completions';
+    const apiMode = settings.aiApiMode || 'auto';
+    let useResponsesApi = resolveUseResponsesApi(apiMode, providerApiMode, baseURL, resolvedProviderId);
 
     // Maintain both representations for clean multi-turn tool calling
     const responsesInput: unknown[] = req.messages.map((m) => ({
@@ -946,7 +982,7 @@ export async function runAgentChat(sender: WebContents, req: AgentRunRequest): P
           });
         }
       } else {
-        chatMessages.push({
+        const assistantMsg: Record<string, unknown> = {
           role: 'assistant',
           content: turnResult.text || null,
           tool_calls: turnResult.toolCalls.map((tc) => ({
@@ -954,7 +990,11 @@ export async function runAgentChat(sender: WebContents, req: AgentRunRequest): P
             type: 'function',
             function: { name: tc.name, arguments: tc.arguments || '{}' },
           })),
-        });
+        };
+        if (turnResult.reasoning) {
+          assistantMsg.reasoning_content = turnResult.reasoning;
+        }
+        chatMessages.push(assistantMsg);
       }
 
       // Execute each requested tool sequentially and feed results back
@@ -1049,7 +1089,13 @@ export async function runInlineEdit(params: {
   instruction: string;
 }): Promise<{ success: boolean; code?: string; error?: string }> {
   const settings = loadSettings();
-  const { baseURL, apiKey, storeOption } = getProviderCredentials(params.providerId ?? settings.aiProviderId);
+  const {
+    providerId: resolvedProviderId,
+    baseURL,
+    apiKey,
+    storeOption,
+    providerApiMode,
+  } = getProviderCredentials(params.providerId ?? settings.aiProviderId);
   if (!baseURL || !apiKey) {
     return { success: false, error: 'AI Provider is not configured. Open Settings -> AI Provider.' };
   }
@@ -1074,7 +1120,12 @@ export async function runInlineEdit(params: {
   const controller = new AbortController();
   try {
     let output = '';
-    const useResponses = (settings.aiApiMode || 'responses') !== 'chat_completions';
+    const useResponses = resolveUseResponsesApi(
+      settings.aiApiMode || 'auto',
+      providerApiMode,
+      baseURL,
+      resolvedProviderId
+    );
 
     if (useResponses) {
       const res = await streamResponsesApiTurn({
@@ -1127,9 +1178,11 @@ export async function runInlineEdit(params: {
 
 export async function testProviderConnection(
   baseURL?: string,
-  apiKey?: string
+  apiKey?: string,
+  providerId?: string
 ): Promise<{ ok: boolean; status: number; latencyMs: number; modelsCount: number; models?: Array<{ id: string; name: string }>; error?: string }> {
-  const creds = getProviderCredentials();
+  const settings = loadSettings();
+  const creds = getProviderCredentials(providerId ?? settings.aiProviderId);
   const url = (baseURL ?? creds.baseURL).trim().replace(/\/+$/, '');
   const key = (apiKey ?? creds.apiKey).trim();
   if (!url || !key) {

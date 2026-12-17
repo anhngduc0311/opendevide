@@ -229,8 +229,8 @@ function registerIpcHandlers(): void {
     return true;
   });
   ipcMain.handle('ai:inlineEdit', (_e, params: Parameters<typeof runInlineEdit>[0]) => runInlineEdit(params));
-  ipcMain.handle('ai:testConnection', (_e, baseURL?: string, apiKey?: string) =>
-    testProviderConnection(baseURL, apiKey)
+  ipcMain.handle('ai:testConnection', (_e, baseURL?: string, apiKey?: string, providerId?: string) =>
+    testProviderConnection(baseURL, apiKey, providerId)
   );
   ipcMain.handle('ai:revertChange', (_e, change: FileChangeRecord) => revertFileChange(change));
 

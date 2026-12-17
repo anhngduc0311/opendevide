@@ -79,7 +79,8 @@ const ideApi = {
     cancelRun: (runId: string) => ipcRenderer.invoke('ai:cancelRun', runId),
     approveTool: (toolCallId: string, approved: boolean) => ipcRenderer.invoke('ai:approveTool', toolCallId, approved),
     inlineEdit: (params: unknown) => ipcRenderer.invoke('ai:inlineEdit', params),
-    testConnection: (baseURL?: string, apiKey?: string) => ipcRenderer.invoke('ai:testConnection', baseURL, apiKey),
+    testConnection: (baseURL?: string, apiKey?: string, providerId?: string) =>
+      ipcRenderer.invoke('ai:testConnection', baseURL, apiKey, providerId),
     revertChange: (change: unknown) => ipcRenderer.invoke('ai:revertChange', change),
     onEvent: (cb: (event: Record<string, unknown>) => void) => {
       const listener = (_e: Electron.IpcRendererEvent, event: Record<string, unknown>) => cb(event);

@@ -46,6 +46,7 @@ interface EditorAreaProps {
   activeTabId: string | null;
   splitTabId: string | null;
   settings: IdeSettings;
+  aiProviderId: string;
   aiModel: string;
   aiVariant: string;
   recentWorkspaces: string[];
@@ -90,6 +91,7 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
       activeTabId,
       splitTabId,
       settings,
+      aiProviderId,
       aiModel,
       aiVariant,
       recentWorkspaces,
@@ -464,6 +466,7 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
       if (!inlineAi || !activeTab || !inlineAi.instruction.trim()) return;
       setInlineAi((prev) => (prev ? { ...prev, loading: true, error: null } : null));
       const res = await window.ide.ai.inlineEdit({
+        providerId: aiProviderId,
         model: aiModel,
         variant: aiVariant,
         language: activeTab.language,
