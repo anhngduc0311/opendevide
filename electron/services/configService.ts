@@ -39,7 +39,7 @@ export interface IdeSettings {
   autoSave: 'off' | 'afterDelay';
   recentWorkspaces: string[];
   lastWorkspace: string | null;
-  aiApiMode: 'responses' | 'chat_completions' | 'auto';
+  aiApiMode: 'responses' | 'chat_completions' | 'opencode_cli' | 'auto';
   aiProviderId: string;
   aiDefaultModel: string;
   aiDefaultVariant: string;

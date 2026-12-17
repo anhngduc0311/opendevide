@@ -297,6 +297,15 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
               : tc
           ),
         }));
+      } else if (type === 'cli-session') {
+        const cliSessionId = String(event.cliSessionId ?? '');
+        if (cliSessionId) {
+          setSessions((prev) =>
+            prev.map((sess) => (sess.id === sessionId ? { ...sess, cliSessionId } : sess))
+          );
+        }
+      } else if (type === 'workspace-refresh') {
+        onWorkspaceMutated();
       } else if (type === 'usage') {
         updateAssistantMsg((m) => ({
           ...m,
@@ -433,6 +442,7 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
       messages: historyForApi,
       attachedFiles: contextFiles,
       autoApproveCommands,
+      cliSessionId: activeSession.cliSessionId,
     });
   };
 

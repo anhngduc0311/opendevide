@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { exec } from 'child_process';
+import { exec, spawn } from 'child_process';
 import type { WebContents } from 'electron';
 import { loadOpenCodeConfig, loadSettings } from './configService';
 import { readDirectory, readFileContent, searchWorkspace, writeFileContent } from './fsService';
@@ -33,6 +33,7 @@ export interface AgentRunRequest {
   messages: ChatHistoryMessage[];
   attachedFiles?: AttachedContextFile[];
   autoApproveCommands?: boolean;
+  cliSessionId?: string;
 }
 
 export interface FileChangeRecord {
@@ -163,12 +164,12 @@ function resolveWorkspacePath(workspacePath: string, inputPath: string): { fullP
   return { fullPath: candidate, relativePath: rel.replace(/\\/g, '/') || '.' };
 }
 
-function getProviderCredentials(providerId?: string): {
+function getProviderCredentials(providerId?: string, modelId?: string): {
   providerId: string;
   baseURL: string;
   apiKey: string;
   storeOption: boolean;
-  providerApiMode?: 'responses' | 'chat_completions' | 'auto';
+  providerApiMode?: 'responses' | 'chat_completions' | 'opencode_cli' | 'auto';
 } {
   const { config } = loadOpenCodeConfig();
   const providers = config.provider ?? {};
@@ -177,15 +178,31 @@ function getProviderCredentials(providerId?: string): {
   const baseURL = (provider?.options?.baseURL ?? '').trim().replace(/\/+$/, '');
   const apiKey = (provider?.options?.apiKey ?? '').trim();
   const storeOption = config.agent?.build?.options?.store === true ? true : false;
-  const rawMode = provider?.options?.apiMode;
+  const modelMode = modelId ? provider?.models?.[modelId]?.options?.apiMode : undefined;
+  const rawMode = modelMode ?? provider?.options?.apiMode;
   const providerApiMode =
-    rawMode === 'responses' || rawMode === 'chat_completions' || rawMode === 'auto' ? rawMode : undefined;
+    rawMode === 'responses' ||
+    rawMode === 'chat_completions' ||
+    rawMode === 'opencode_cli' ||
+    rawMode === 'auto'
+      ? rawMode
+      : undefined;
   return { providerId: selectedId, baseURL, apiKey, storeOption, providerApiMode };
 }
 
+function shouldUseOpenCodeCli(
+  settingsMode: 'responses' | 'chat_completions' | 'opencode_cli' | 'auto',
+  providerMode: 'responses' | 'chat_completions' | 'opencode_cli' | 'auto' | undefined,
+  providerId: string
+): boolean {
+  if (providerMode === 'opencode_cli' || settingsMode === 'opencode_cli') return true;
+  if (providerMode === 'responses' || providerMode === 'chat_completions') return false;
+  return providerId.toLowerCase() === 'opencode';
+}
+
 function resolveUseResponsesApi(
-  settingsMode: 'responses' | 'chat_completions' | 'auto',
-  providerMode: 'responses' | 'chat_completions' | 'auto' | undefined,
+  settingsMode: 'responses' | 'chat_completions' | 'opencode_cli' | 'auto',
+  providerMode: 'responses' | 'chat_completions' | 'opencode_cli' | 'auto' | undefined,
   baseURL: string,
   providerId: string
 ): boolean {
@@ -828,6 +845,182 @@ async function streamChatCompletionsTurn(params: {
   return { text, reasoning, toolCalls, inputTokens, outputTokens };
 }
 
+async function runOpenCodeCliChat(
+  sender: WebContents,
+  req: AgentRunRequest,
+  resolvedProviderId: string,
+  controller: AbortController
+): Promise<void> {
+  const emit = (payload: Record<string, unknown>) => {
+    if (!sender.isDestroyed()) {
+      sender.send('ai:event', { runId: req.runId, ...payload });
+    }
+  };
+
+  const lastUserMsg = [...req.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+  if (!lastUserMsg.trim()) {
+    emit({ type: 'done' });
+    return;
+  }
+
+  // Build prompt including any IDE selection/file context
+  const promptParts: string[] = [];
+  if (req.attachedFiles && req.attachedFiles.length > 0) {
+    for (const f of req.attachedFiles) {
+      if (f.selection?.text) {
+        promptParts.push(
+          `[Context selection from ${f.relativePath} lines ${f.selection.startLine}-${f.selection.endLine}]\n\`\`\`\n${f.selection.text}\n\`\`\``
+        );
+      } else {
+        promptParts.push(`[Active/Attached file: ${f.relativePath}]`);
+      }
+    }
+  }
+  if (req.mode === 'ask') {
+    promptParts.push('(Answer directly without modifying files unless explicitly asked.)');
+  }
+  promptParts.push(lastUserMsg);
+  const fullPrompt = promptParts.join('\n\n');
+
+  const modelSpec = `${resolvedProviderId}/${req.model}${
+    req.variant && req.variant !== 'none' ? `#${req.variant}` : ''
+  }`;
+  const cliArgs = ['run', '--format', 'json', '--thinking', '--model', modelSpec, '--auto'];
+  if (req.mode === 'plan') {
+    cliArgs.push('--agent', 'plan');
+  } else {
+    cliArgs.push('--agent', 'build');
+  }
+  if (req.cliSessionId) {
+    cliArgs.push('--session', req.cliSessionId);
+  }
+
+  const cwd = req.workspacePath && fs.existsSync(req.workspacePath) ? req.workspacePath : process.cwd();
+  const cmd = process.platform === 'win32' ? 'cmd.exe' : 'opencode';
+  const args = process.platform === 'win32' ? ['/c', 'opencode', ...cliArgs] : cliArgs;
+
+  await new Promise<void>((resolve) => {
+    const child = spawn(cmd, args, {
+      cwd,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    const onAbort = () => {
+      try {
+        if (process.platform === 'win32' && child.pid) {
+          exec(`taskkill /pid ${child.pid} /T /F`, { windowsHide: true });
+        } else {
+          child.kill('SIGTERM');
+        }
+      } catch {
+        // ignore
+      }
+    };
+    controller.signal.addEventListener('abort', onAbort, { once: true });
+
+    let stdoutBuf = '';
+    let stderrText = '';
+    let emittedText = false;
+    let totalIn = 0;
+    let totalOut = 0;
+    let capturedSessionId = req.cliSessionId || '';
+
+    const handleJsonLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('{')) return;
+      let ev: Record<string, unknown>;
+      try {
+        ev = JSON.parse(trimmed) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      if (typeof ev.sessionID === 'string' && ev.sessionID && ev.sessionID !== capturedSessionId) {
+        capturedSessionId = ev.sessionID;
+        emit({ type: 'cli-session', cliSessionId: capturedSessionId });
+      }
+
+      const evType = String(ev.type || '');
+      const part = (ev.part as Record<string, unknown> | undefined) ?? {};
+
+      if (evType === 'text' && typeof part.text === 'string' && part.text) {
+        emittedText = true;
+        emit({ type: 'text-delta', delta: part.text });
+      } else if ((evType === 'reasoning' || evType === 'thinking') && typeof part.text === 'string' && part.text) {
+        emit({ type: 'reasoning-delta', delta: part.text });
+      } else if (evType === 'tool_use') {
+        const toolCallId = String(part.id || part.partID || `oc_tool_${Date.now()}`);
+        const toolName = String(part.tool || 'tool');
+        const state = (part.state as Record<string, unknown> | undefined) ?? {};
+        const inputArgs = (state.input as Record<string, unknown> | undefined) ?? {};
+        const status = String(state.status || 'completed');
+        const output = typeof state.output === 'string' ? state.output : JSON.stringify(state.output ?? '');
+        const success = status !== 'error' && status !== 'failed';
+
+        emit({ type: 'tool-start', toolCallId, name: toolName, args: inputArgs });
+        emit({ type: 'tool-result', toolCallId, name: toolName, args: inputArgs, result: output, success });
+
+        if (['write', 'edit', 'patch', 'bash', 'delete', 'multiedit'].includes(toolName.toLowerCase())) {
+          emit({ type: 'workspace-refresh' });
+        }
+      } else if (evType === 'step_finish') {
+        const tokens = part.tokens as Record<string, number> | undefined;
+        if (tokens) {
+          totalIn += Number(tokens.input ?? 0);
+          totalOut += Number(tokens.output ?? 0);
+          emit({ type: 'usage', inputTokens: totalIn, outputTokens: totalOut });
+        }
+      } else if (evType === 'error') {
+        const errObj = ev.error as Record<string, unknown> | string | undefined;
+        const msg = typeof errObj === 'string' ? errObj : String(errObj?.message || JSON.stringify(errObj || ev));
+        emit({ type: 'error', message: msg });
+      }
+    };
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutBuf += chunk.toString('utf8');
+      const lines = stdoutBuf.split(/\r?\n/);
+      stdoutBuf = lines.pop() ?? '';
+      for (const l of lines) handleJsonLine(l);
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderrText += chunk.toString('utf8');
+    });
+
+    child.on('error', (err) => {
+      emit({
+        type: 'error',
+        message: `Failed to launch opencode CLI: ${err.message}. Make sure "opencode" is installed and in PATH.`,
+      });
+      resolve();
+    });
+
+    child.on('close', (code) => {
+      if (stdoutBuf.trim()) handleJsonLine(stdoutBuf);
+      if (controller.signal.aborted) {
+        emit({ type: 'done', aborted: true });
+      } else if (code !== 0 && !emittedText) {
+        emit({
+          type: 'error',
+          message: stderrText.trim() || `opencode CLI exited with code ${code}`,
+        });
+      } else {
+        emit({ type: 'done' });
+      }
+      resolve();
+    });
+
+    try {
+      child.stdin.write(fullPrompt);
+      child.stdin.end();
+    } catch {
+      // ignore
+    }
+  });
+}
+
 export async function runAgentChat(sender: WebContents, req: AgentRunRequest): Promise<void> {
   const controller = new AbortController();
   activeAbortControllers.set(req.runId, controller);
@@ -846,7 +1039,13 @@ export async function runAgentChat(sender: WebContents, req: AgentRunRequest): P
       apiKey,
       storeOption,
       providerApiMode,
-    } = getProviderCredentials(req.providerId ?? settings.aiProviderId);
+    } = getProviderCredentials(req.providerId ?? settings.aiProviderId, req.model);
+
+    if (shouldUseOpenCodeCli(settings.aiApiMode || 'auto', providerApiMode, resolvedProviderId)) {
+      await runOpenCodeCliChat(sender, req, resolvedProviderId, controller);
+      return;
+    }
+
     if (!baseURL || !apiKey) {
       emit({
         type: 'error',
@@ -1095,7 +1294,7 @@ export async function runInlineEdit(params: {
     apiKey,
     storeOption,
     providerApiMode,
-  } = getProviderCredentials(params.providerId ?? settings.aiProviderId);
+  } = getProviderCredentials(params.providerId ?? settings.aiProviderId, params.model);
   if (!baseURL || !apiKey) {
     return { success: false, error: 'AI Provider is not configured. Open Settings -> AI Provider.' };
   }

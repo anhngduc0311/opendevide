@@ -83,7 +83,7 @@ export interface IdeSettings {
   autoSave: 'off' | 'afterDelay';
   recentWorkspaces: string[];
   lastWorkspace: string | null;
-  aiApiMode: 'responses' | 'chat_completions' | 'auto';
+  aiApiMode: 'responses' | 'chat_completions' | 'opencode_cli' | 'auto';
   aiProviderId: string;
   aiDefaultModel: string;
   aiDefaultVariant: string;
@@ -162,6 +162,7 @@ export interface AiChatSession {
   mode: AgentMode;
   model: string;
   variant: string;
+  cliSessionId?: string;
   messages: AiMessage[];
 }
 
@@ -282,6 +283,7 @@ export interface IdeBridge {
       messages: Array<{ role: 'user' | 'assistant'; content: string }>;
       attachedFiles?: AttachedContextFile[];
       autoApproveCommands?: boolean;
+      cliSessionId?: string;
     }) => Promise<{ started: boolean }>;
     cancelRun: (runId: string) => Promise<boolean>;
     approveTool: (toolCallId: string, approved: boolean) => Promise<boolean>;

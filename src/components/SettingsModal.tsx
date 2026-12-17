@@ -41,7 +41,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [selectedProviderKey, setSelectedProviderKey] = useState('deepseek');
   const [baseURL, setBaseURL] = useState('');
   const [apiKey, setApiKey] = useState('');
-  const [providerApiMode, setProviderApiMode] = useState<'auto' | 'responses' | 'chat_completions'>('auto');
+  const [providerApiMode, setProviderApiMode] = useState<'auto' | 'responses' | 'chat_completions' | 'opencode_cli'>('auto');
   const [showKey, setShowKey] = useState(false);
   const [rawJson, setRawJson] = useState('');
   const [jsonError, setJsonError] = useState<string | null>(null);
@@ -60,7 +60,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setBaseURL(prov?.options?.baseURL ?? '');
     setApiKey(prov?.options?.apiKey ?? '');
     const m = prov?.options?.apiMode;
-    setProviderApiMode(m === 'responses' || m === 'chat_completions' ? m : 'auto');
+    setProviderApiMode(
+      m === 'responses' || m === 'chat_completions' || m === 'opencode_cli' ? m : 'auto'
+    );
     setTestResult(null);
   };
 
@@ -366,10 +368,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <select
                       value={providerApiMode}
                       onChange={(e) =>
-                        setProviderApiMode(e.target.value as 'auto' | 'responses' | 'chat_completions')
+                        setProviderApiMode(
+                          e.target.value as 'auto' | 'responses' | 'chat_completions' | 'opencode_cli'
+                        )
                       }
                     >
                       <option value="auto">Auto-detect</option>
+                      <option value="opencode_cli">OpenCode CLI (Local opencode run)</option>
                       <option value="chat_completions">Chat Completions (/v1/chat/completions)</option>
                       <option value="responses">Responses API (/v1/responses)</option>
                     </select>
