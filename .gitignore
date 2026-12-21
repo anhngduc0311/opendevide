@@ -2,6 +2,10 @@ node_modules/
 dist/
 dist-electron/
 release/
+src-tauri/target/
+src-tauri/gen/
+.cargo_home/
+.tmp/
 .env
 .env.local
 opencode.json

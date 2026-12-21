@@ -130,9 +130,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   };
 
   return (
-    <header className="titlebar">
+    <header className="titlebar" data-tauri-drag-region>
       <div className="titlebar-left" ref={menuRef}>
-        <div className="app-brand">
+        <div className="app-brand" data-tauri-drag-region>
           <span className="app-logo-dot">&gt;_</span>
           <span>OpenDevIDE</span>
         </div>
