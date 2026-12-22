@@ -249,7 +249,7 @@ fn config_save_chats(chats: Vec<Value>) -> bool {
 
 // ---- AI Agent commands ----
 #[tauri::command]
-fn ai_run_chat(app: AppHandle, request: AgentRunRequest) -> Value {
+async fn ai_run_chat(app: AppHandle, request: AgentRunRequest) -> Value {
     ai_agent_service::spawn_agent_chat(app, request);
     json!({ "started": true })
 }

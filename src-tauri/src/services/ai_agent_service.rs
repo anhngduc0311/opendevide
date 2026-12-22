@@ -1724,7 +1724,7 @@ pub fn spawn_agent_chat(app: AppHandle, req: AgentRunRequest) {
         map.insert(req.run_id.clone(), cancel_tx);
     }
 
-    tokio::spawn(async move {
+    tauri::async_runtime::spawn(async move {
         let run_id = req.run_id.clone();
         let emit = |mut payload: Value| {
             if let Value::Object(ref mut map) = payload {
