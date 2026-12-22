@@ -20,6 +20,7 @@ import {
   RotateCcw,
   FileCode2,
   Paperclip,
+  ImagePlus,
   Trash2,
   Brain,
 } from 'lucide-react';
@@ -119,10 +120,12 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
   const [attachments, setAttachments] = useState<AttachedContextFile[]>([]);
   const [showFilePicker, setShowFilePicker] = useState(false);
   const [filePickerQuery, setFilePickerQuery] = useState('');
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [expandedTools, setExpandedTools] = useState<Set<string>>(new Set());
   const [expandedReasoning, setExpandedReasoning] = useState<Set<string>>(new Set());
 
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const activeRunSessionRef = useRef<{ runId: string; sessionId: string; msgId: string } | null>(null);
   const loadedRef = useRef(false);
@@ -358,16 +361,112 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
     });
   };
 
+  const importLocalFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    const imageExtRe = /\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i;
+    const maxImageBytes = 10 * 1024 * 1024; // 10 MB
+    const maxTextBytes = 1024 * 1024; // 1 MB
+
+    const readAsDataUrl = (file: File) =>
+      new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(reader.error || new Error('Failed to read image'));
+        reader.readAsDataURL(file);
+      });
+
+    const readAsText = (file: File) =>
+      new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(reader.error || new Error('Failed to read file'));
+        reader.readAsText(file);
+      });
+
+    const newAttachments: AttachedContextFile[] = [];
+
+    for (const file of files) {
+      const isImage = file.type.startsWith('image/') || imageExtRe.test(file.name);
+      if (isImage) {
+        if (file.size > maxImageBytes) {
+          onNotify(`Ảnh "${file.name}" quá lớn (tối đa 10MB).`, 'error');
+          continue;
+        }
+        try {
+          const dataUrl = await readAsDataUrl(file);
+          newAttachments.push({
+            path: `local-image://${Date.now()}-${Math.random().toString(36).slice(2, 6)}/${file.name}`,
+            relativePath: file.name || 'pasted-image.png',
+            isImage: true,
+            mimeType: file.type || 'image/png',
+            dataUrl,
+          });
+        } catch {
+          onNotify(`Không thể đọc ảnh "${file.name}".`, 'error');
+        }
+      } else {
+        if (file.size > maxTextBytes) {
+          onNotify(`File "${file.name}" quá lớn (tối đa 1MB cho file text/code).`, 'error');
+          continue;
+        }
+        try {
+          const textContent = await readAsText(file);
+          // Basic binary detection (null bytes)
+          if (textContent.includes('\u0000')) {
+            onNotify(`File "${file.name}" là file nhị phân, chỉ hỗ trợ file text/code hoặc ảnh.`, 'error');
+            continue;
+          }
+          newAttachments.push({
+            path: `local-file://${Date.now()}-${Math.random().toString(36).slice(2, 6)}/${file.name}`,
+            relativePath: file.name,
+            content: textContent,
+          });
+        } catch {
+          onNotify(`Không thể đọc file "${file.name}".`, 'error');
+        }
+      }
+    }
+
+    if (newAttachments.length > 0) {
+      setAttachments((prev) => [...prev, ...newAttachments]);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const pastedFiles: File[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) pastedFiles.push(f);
+      }
+    }
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      void importLocalFiles(pastedFiles);
+    }
+  };
+
   const handleSend = async (overrideText?: string) => {
-    const text = (overrideText ?? prompt).trim();
-    if (!text || activeRunId || !activeSession) return;
+    const rawText = (overrideText ?? prompt).trim();
+    if ((!rawText && attachments.length === 0) || activeRunId || !activeSession) return;
+    const text = rawText || 'Hãy phân tích nội dung file / ảnh đính kèm.';
 
     const contextFiles: AttachedContextFile[] = [...attachments];
-    const attachedLabels: string[] = attachments.map((a) =>
-      a.selection
-        ? `${a.relativePath}:${a.selection.startLine}-${a.selection.endLine}`
-        : a.relativePath
-    );
+    const attachedLabels: string[] = attachments
+      .filter((a) => !a.isImage)
+      .map((a) =>
+        a.selection
+          ? `${a.relativePath}:${a.selection.startLine}-${a.selection.endLine}`
+          : a.relativePath
+      );
+    const attachedImages = attachments
+      .filter((a) => a.isImage && a.dataUrl)
+      .map((a) => ({ name: a.relativePath, dataUrl: a.dataUrl! }));
 
     if (
       includeActiveFile &&
@@ -390,6 +489,7 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
       content: text,
       timestamp: Date.now(),
       attachedLabels,
+      attachedImages: attachedImages.length > 0 ? attachedImages : undefined,
     };
 
     const assistantMsg: AiMessage = {
@@ -719,6 +819,17 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
                 </div>
               )}
 
+              {msg.attachedImages && msg.attachedImages.length > 0 && (
+                <div className="ai-msg-images">
+                  {msg.attachedImages.map((img, idx) => (
+                    <div key={idx} className="ai-msg-image-card" title={img.name}>
+                      <img src={img.dataUrl} alt={img.name} className="ai-msg-image-thumb" />
+                      <span className="ai-msg-image-name">{img.name}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {msg.reasoning && (
                 <div className="ai-reasoning-box">
                   <button
@@ -856,7 +967,41 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
         <div ref={messagesEndRef} />
       </div>
 
-      <div className="ai-composer">
+      <div
+        className={`ai-composer ${isDraggingOver ? 'drag-over' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!isDraggingOver) setIsDraggingOver(true);
+        }}
+        onDragLeave={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsDraggingOver(false);
+          }
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setIsDraggingOver(false);
+          if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+            void importLocalFiles(e.dataTransfer.files);
+          }
+        }}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            if (e.target.files && e.target.files.length > 0) {
+              void importLocalFiles(e.target.files);
+            }
+            e.target.value = '';
+          }}
+        />
         <div className="ai-context-chips">
           {activeTab && activeTab.kind === 'file' && !activeTab.isBinary && (
             <button
@@ -871,22 +1016,39 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
             </button>
           )}
 
-          {attachments.map((att, idx) => (
-            <span key={`${att.path}-${idx}`} className="context-chip active-file">
-              <FileCode2 size={11} />
-              <span>
-                {att.relativePath}
-                {att.selection ? `:${att.selection.startLine}-${att.selection.endLine}` : ''}
+          {attachments.map((att, idx) =>
+            att.isImage && att.dataUrl ? (
+              <span key={`${att.path}-${idx}`} className="context-chip active-file context-chip-image" title={att.relativePath}>
+                <img src={att.dataUrl} alt={att.relativePath} className="context-chip-thumb" />
+                <span style={{ maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {att.relativePath}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                  style={{ display: 'inline-flex' }}
+                  title="Remove image"
+                >
+                  <X size={11} />
+                </button>
               </span>
-              <button
-                type="button"
-                onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                style={{ display: 'inline-flex' }}
-              >
-                <X size={11} />
-              </button>
-            </span>
-          ))}
+            ) : (
+              <span key={`${att.path}-${idx}`} className="context-chip active-file">
+                <FileCode2 size={11} />
+                <span>
+                  {att.relativePath}
+                  {att.selection ? `:${att.selection.startLine}-${att.selection.endLine}` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                  style={{ display: 'inline-flex' }}
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            )
+          )}
 
           {workspacePath && (
             <div style={{ position: 'relative' }}>
@@ -949,19 +1111,30 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
               )}
             </div>
           )}
+
+          <button
+            type="button"
+            className="context-chip"
+            onClick={() => fileInputRef.current?.click()}
+            title="Import file hoặc ảnh từ máy tính (hỗ trợ kéo thả & Ctrl+V dán ảnh)"
+          >
+            <ImagePlus size={11} />
+            <span>Import File / Ảnh</span>
+          </button>
         </div>
 
         <div className="ai-input-wrap">
           <textarea
             placeholder={
               mode === 'build'
-                ? 'Ask AI Agent to build features, fix bugs, refactor files, or run commands...'
+                ? 'Ask AI Agent to build features, fix bugs, refactor files, or run commands... (Ctrl+V dán ảnh)'
                 : mode === 'plan'
                 ? 'Ask AI Agent to inspect code and write an implementation plan...'
-                : 'Ask a coding question... (Enter to send, Shift+Enter for newline)'
+                : 'Ask a coding question... (Enter to send, Shift+Enter for newline, Ctrl+V dán ảnh)'
             }
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            onPaste={handlePaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
@@ -999,7 +1172,7 @@ export const AiAgentPanel: React.FC<AiAgentPanelProps> = ({
               <button
                 type="button"
                 className="ai-send-btn"
-                disabled={!prompt.trim()}
+                disabled={!prompt.trim() && attachments.length === 0}
                 onClick={() => void handleSend()}
               >
                 <Send size={12} />

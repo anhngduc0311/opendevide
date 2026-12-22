@@ -152,6 +152,7 @@ export interface AiMessage {
   error?: string;
   isStreaming?: boolean;
   attachedLabels?: string[];
+  attachedImages?: Array<{ name: string; dataUrl: string }>;
 }
 
 export interface AiChatSession {
@@ -170,6 +171,9 @@ export interface AttachedContextFile {
   path: string;
   relativePath: string;
   content?: string;
+  isImage?: boolean;
+  mimeType?: string;
+  dataUrl?: string;
   selection?: {
     startLine: number;
     endLine: number;

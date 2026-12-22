@@ -33,9 +33,8 @@ function detectPlatform(): string {
 }
 
 export function initTauriBridgeIfNeeded(): void {
-  // If Electron preload already exposed window.ide, do nothing
   if (window.ide) return;
-  // Only activate inside Tauri runtime
+  // Activate inside Tauri (Rust) runtime
   if (!('__TAURI_INTERNALS__' in window)) return;
 
   const tauriIde: IdeBridge = {

@@ -1,6 +1,6 @@
 # OpenDevIDE
 
-A custom VS Code-style Desktop IDE built with **Electron**, **React**, **TypeScript**, **Monaco Editor**, **xterm.js + ConPTY**, and a built-in **AI Coding Agent** compatible with `opencode.json` (OpenAI Responses API `/v1/responses` & Chat Completions API `/v1/chat/completions`).
+A custom VS Code-style Desktop IDE built with **Rust (Tauri 2)**, **React**, **TypeScript**, **Monaco Editor**, **xterm.js + ConPTY**, and a built-in **AI Coding Agent** compatible with `opencode.json` (OpenAI Responses API `/v1/responses` & Chat Completions API `/v1/chat/completions`).
 
 ## Features
 
@@ -8,7 +8,7 @@ A custom VS Code-style Desktop IDE built with **Electron**, **React**, **TypeScr
 - **Full File System & Explorer**: Open any folder on disk, create/rename/delete files & folders, live directory watching, right-click context menus, Git status badges, and recent workspaces.
 - **Global Search & Replace**: Recursive workspace search with Case Sensitive (`Aa`), Whole Word (`ab`), Regex (`.*`), Include/Exclude globs, and Replace All.
 - **Source Control (Git)**: Branch indicator, staged/unstaged/untracked lists, Stage/Unstage/Discard/Commit, and click-to-open side-by-side Git Diff View.
-- **Integrated Multi-Tab Terminal**: Native Windows ConPTY (`@lydell/node-pty`) + `xterm.js` supporting PowerShell, Command Prompt, and Git Bash, plus live **Problems** (Monaco diagnostics) and **Output** logs.
+- **Integrated Multi-Tab Terminal**: Native Windows ConPTY (`portable-pty` in Rust) + `xterm.js` supporting PowerShell, Command Prompt, and Git Bash, plus live **Problems** (Monaco diagnostics) and **Output** logs.
 - **Built-in AI Coding Agent**:
   - Reads `~/.config/opencode/opencode.json` automatically (supports all configured models & reasoning effort variants).
   - **Build Mode**: Autonomous multi-step tool calling (`list_directory`, `read_file`, `search_files`, `write_file`, `edit_file`, `delete_file`, `run_command` with approval prompt) plus one-click **View Diff** & **Revert** on every AI file edit.
@@ -19,17 +19,14 @@ A custom VS Code-style Desktop IDE built with **Electron**, **React**, **TypeScr
 ## Commands
 
 ```bash
-# Run in development mode (Vite HMR + Electron)
+# Run in development mode (Vite HMR + Rust/Tauri)
 npm run dev
 
-# Build and launch desktop app
-npm start
-
-# Type-check both renderer & Electron main process
+# Type-check frontend TypeScript
 npm run typecheck
 
-# Package Windows installer (.exe) & portable app
-npm run dist
+# Build Rust/Tauri desktop app & Windows installer (.exe)
+npm run build
 ```
 
 ## AI Provider Configuration (`opencode.json`)

@@ -1,25 +1,20 @@
 {
   "name": "opendevide",
   "version": "1.0.0",
-  "description": "OpenDevIDE — Custom VS Code-style Desktop IDE with built-in AI Coding Agent",
-  "main": "dist-electron/main.js",
+  "description": "OpenDevIDE — Custom VS Code-style Desktop IDE built with Rust (Tauri) and built-in AI Coding Agent",
   "author": "OpenDevIDE",
   "license": "MIT",
   "scripts": {
     "dev:renderer": "vite --port 5173 --strictPort",
-    "build:electron": "tsc -p tsconfig.electron.json",
-    "dev": "concurrently -k \"npm run dev:renderer\" \"npm run build:electron && wait-on http://localhost:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 node scripts/launch-electron.js .\"",
     "build:renderer": "vite build",
-    "build": "npm run build:renderer && npm run build:electron",
-    "start": "npm run build && node scripts/launch-electron.js .",
-    "dist": "npm run build && electron-builder --win",
+    "dev": "tauri dev",
+    "build": "tauri build",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@lydell/node-pty": "^1.2.0-beta.19",
     "@tauri-apps/api": "^2.13.0",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/addon-web-links": "^0.11.0",
@@ -35,38 +30,7 @@
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.5.0",
-    "concurrently": "^9.1.2",
-    "cross-env": "^7.0.3",
-    "electron": "^35.2.0",
-    "electron-builder": "^26.0.12",
     "typescript": "^5.8.3",
-    "vite": "^6.3.5",
-    "wait-on": "^8.0.3"
-  },
-  "build": {
-    "appId": "com.opendevide.app",
-    "productName": "OpenDevIDE",
-    "directories": {
-      "output": "release"
-    },
-    "asarUnpack": [
-      "node_modules/@lydell/node-pty/**/*",
-      "node_modules/@lydell/node-pty-win32-x64/**/*"
-    ],
-    "files": [
-      "dist/**/*",
-      "dist-electron/**/*",
-      "package.json"
-    ],
-    "win": {
-      "target": [
-        "nsis",
-        "portable"
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    }
+    "vite": "^6.3.5"
   }
 }

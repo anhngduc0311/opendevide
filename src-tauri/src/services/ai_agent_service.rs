@@ -41,6 +41,10 @@ pub struct AttachedContextFile {
     pub path: String,
     pub relative_path: String,
     pub content: Option<String>,
+    pub is_image: Option<bool>,
+    #[allow(dead_code)]
+    pub mime_type: Option<String>,
+    pub data_url: Option<String>,
     pub selection: Option<AttachedSelection>,
 }
 
@@ -462,6 +466,10 @@ fn build_system_instructions(
         if !files.is_empty() {
             let mut parts = vec!["\nAttached IDE Context:".to_string()];
             for file in files {
+                if file.is_image.unwrap_or(false) {
+                    parts.push(format!("\n[Attached Image: {}]", file.relative_path));
+                    continue;
+                }
                 if let Some(ref sel) = file.selection {
                     if !sel.text.is_empty() {
                         parts.push(format!(
@@ -1778,19 +1786,42 @@ pub fn spawn_agent_chat(app: AppHandle, req: AgentRunRequest) {
             &creds.provider_id,
         );
 
+        let image_attachments: Vec<&AttachedContextFile> = req
+            .attached_files
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .filter(|f| {
+                f.is_image.unwrap_or(false)
+                    && f.data_url
+                        .as_deref()
+                        .map(|u| u.starts_with("data:"))
+                        .unwrap_or(false)
+            })
+            .collect();
+        let last_user_idx = req.messages.iter().rposition(|m| m.role == "user");
+
         let mut responses_input: Vec<Value> = req
             .messages
             .iter()
-            .map(|m| {
-                let item_type = if m.role == "user" {
-                    "input_text"
+            .enumerate()
+            .map(|(idx, m)| {
+                if m.role == "user" {
+                    let mut parts = vec![json!({ "type": "input_text", "text": m.content })];
+                    if Some(idx) == last_user_idx && !image_attachments.is_empty() {
+                        for img in &image_attachments {
+                            if let Some(ref url) = img.data_url {
+                                parts.push(json!({ "type": "input_image", "image_url": url }));
+                            }
+                        }
+                    }
+                    json!({ "role": "user", "content": parts })
                 } else {
-                    "output_text"
-                };
-                json!({
-                    "role": m.role,
-                    "content": [{ "type": item_type, "text": m.content }]
-                })
+                    json!({
+                        "role": m.role,
+                        "content": [{ "type": "output_text", "text": m.content }]
+                    })
+                }
             })
             .collect();
 
@@ -1798,8 +1829,26 @@ pub fn spawn_agent_chat(app: AppHandle, req: AgentRunRequest) {
             "role": "system",
             "content": instructions
         })];
-        for m in &req.messages {
-            chat_messages.push(json!({ "role": m.role, "content": m.content }));
+        for (idx, m) in req.messages.iter().enumerate() {
+            if m.role == "user" && Some(idx) == last_user_idx && !image_attachments.is_empty() {
+                let text = if m.content.trim().is_empty() {
+                    "Please inspect the attached image(s)."
+                } else {
+                    m.content.as_str()
+                };
+                let mut parts = vec![json!({ "type": "text", "text": text })];
+                for img in &image_attachments {
+                    if let Some(ref url) = img.data_url {
+                        parts.push(json!({
+                            "type": "image_url",
+                            "image_url": { "url": url }
+                        }));
+                    }
+                }
+                chat_messages.push(json!({ "role": "user", "content": parts }));
+            } else {
+                chat_messages.push(json!({ "role": m.role, "content": m.content }));
+            }
         }
 
         let max_iterations = if req.mode == "ask" { 1 } else { 15 };

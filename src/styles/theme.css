@@ -1575,6 +1575,58 @@ select:focus {
   background: var(--ai-accent-soft);
 }
 
+.ai-composer.drag-over {
+  background: var(--ai-accent-soft);
+  outline: 1.5px dashed var(--ai-accent);
+  outline-offset: -3px;
+}
+
+.context-chip-image {
+  padding: 2px 7px 2px 3px;
+}
+
+.context-chip-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: cover;
+  display: block;
+}
+
+.ai-msg-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.ai-msg-image-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 150px;
+  padding: 4px;
+  border-radius: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.ai-msg-image-thumb {
+  max-width: 140px;
+  max-height: 100px;
+  border-radius: 4px;
+  object-fit: cover;
+  display: block;
+}
+
+.ai-msg-image-name {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ai-input-wrap {
   display: flex;
   flex-direction: column;
